@@ -1,22 +1,18 @@
 library(tidyverse)
+library(dplyr)
 
-setwd("ZDC/SLiM/")
+setwd("ZDC/FF-Century-SLiM/")
 
 # Collect files
 eig_files <- list.files("PCAs", pattern = "^A1_.*\\.eigenvec$", full.names = TRUE)
 length(eig_files)
-
-# Read in files
-library(tidyverse)
-
-files <- list.files("PCAs", pattern = "^A1_.*\\.eigenvec$", full.names = TRUE)
 
 eig_complete <- map_dfr(eig_files, function(f) {
   
   base <- basename(f)
   
   # extract components directly
-  m <- str_match(base, "^A1_([WNDR])([0-9]+)_([0-9]+)\\.eigenvec$")
+  m <- str_match(base, "^A1_([WNDRO])([0-9]+)_([0-9]+)\\.eigenvec$")
   
   tibble(
     SimType = m[2],   # D or R
@@ -27,7 +23,10 @@ eig_complete <- map_dfr(eig_files, function(f) {
       read_tsv(f, col_names = TRUE)
     )
 })
-head(eig_complete)
+
+# Check
+unique(eig_complete$SimType)
+class(eig_complete$Run)
 
 # -----------------------------
 # Add input PCA files
@@ -35,18 +34,22 @@ head(eig_complete)
 
 # Reintroduced -> R Cycle 1
 reintro <- read_tsv(
-  "ZDC/SLiM/Input/PCAs/Reintroduced.vcf.eigenvec",
+  "ZDC/FF-Century-SLiM/ZERO/Reintroduced.eigenvec",
   col_names = TRUE
 ) %>%
   mutate(
-    SimType = factor("R", levels = levels(eig_complete$SimType)),
-    Run     = factor(0, levels = levels(eig_complete$Run)),
+    SimType = factor("R"),
+    Run     = as.integer(0, levels = levels(eig_complete$Run)),
     Cycle   = 1
   )
 
-# TrueFounders -> N/W/D Cycle 1
+# Check
+unique(reintro$SimType)
+class(reintro$Run)
+
+# TrueFounders -> N/W/D/O Cycle 1
 founders_raw <- read_tsv(
-  "ZDC/SLiM/Input/PCAs/TrueFounders.eigenvec",
+  "ZDC/FF-Century-SLiM/ZERO/TrueFounders.eigenvec",
   col_names = TRUE
 )
 
@@ -54,11 +57,15 @@ founders <- map_dfr(
   c("N", "W", "D"),
   ~ founders_raw %>%
     mutate(
-      SimType = factor(.x, levels = levels(eig_complete$SimType)),
-      Run     = factor(0, levels = levels(eig_complete$Run)),
+      SimType = factor(.x),
+      Run     = as.integer(0, levels = levels(eig_complete$Run)),
       Cycle   = 1
     )
 )
+
+# Check
+unique(founders$SimType)
+class(founders$Run)
 
 # Combine everything
 eig_complete <- bind_rows(
@@ -78,6 +85,8 @@ eig_complete <- eig_complete %>%
     SimType = factor(SimType, levels = c("R", "N", "W", "D")),
     Run = factor(Run, levels = 0:9)
   )
+unique(eig_complete$SimType)
+class(eig_complete$Run)
 
 # Reduce background points
 eig_plot <- eig_complete %>%
@@ -102,65 +111,6 @@ eig_plot$plot_group <- ifelse(
   as.character(eig_plot$Cluster),
   "grey85"
 )
-
-# PC1 - PC2
-ggplot(eig_plot, aes(x = PC1, y = PC2)) +
-  
-  # Background points
-  geom_point(
-    data = subset(eig_plot, Run != 0),
-    color = "grey80",
-    alpha = 0.3
-  ) +
-  
-  # Highlighted Run0 points
-  geom_point(
-    data = subset(eig_plot, Run == 0),
-    aes(color = Cluster),
-    alpha = 0.8
-  ) +
-  
-  facet_grid(SimType ~ Cycle) +
-  theme_minimal()
-
-ggsave("Plots/allPCAs_Overlay_PC1PC2.pdf", width = 20, height = 5)
-ggsave("Plots/allPCAs_Overlay_PC1PC2.png", width = 20, height = 5)
-
-# PC1 - PC3
-ggplot(eig_plot, aes(x = PC1, y = PC3)) +
-  
-  # Background points
-  geom_point(
-    data = subset(eig_plot, Run != 0),
-    color = "grey80",
-    alpha = 0.3
-  ) +
-  
-  # Highlighted Run0 points
-  geom_point(
-    data = subset(eig_plot, Run == 0),
-    aes(color = Cluster),
-    alpha = 0.8
-  ) +
-  
-  facet_grid(SimType ~ Cycle) +
-  theme_minimal()
-
-ggsave("Plots/allPCAs_Overlay_PC1PC3.pdf", width = 20, height = 5)
-ggsave("Plots/allPCAs_Overlay_PC1PC3.png", width = 20, height = 5)
-
-
-######################
-# Overlapping run plot (no focus)
-ggplot(
-  eig_plot,
-  aes(x = PC1, y = PC3, color = factor(Run))) +
-  geom_point(alpha = 0.3) +
-  facet_grid(SimType ~ Cycle) +
-  theme_minimal()
-
-ggsave("Plots/allPCAs_Overlay.pdf", width = 20, height = 5)
-ggsave("Plots/allPCAs_Overlay.png", width = 20, height = 5)
 
 ######################
 # 3D plot with run focus
@@ -317,6 +267,8 @@ proj <- project_3d(
 )
 
 plot_df <- bind_cols(eig_plot, proj)
+head(plot)
+unique(plot_df$SimType)
 
 # ----- Build axes for every facet -----
 
@@ -512,3 +464,126 @@ ggplot(cluster_summary,
 
 ggsave("Plots/allPCAs_line_plot.pdf", width = 20, height = 5)
 ggsave("Plots/allPCAs_line_plot.png", width = 20, height = 5)
+
+################################################################################
+## Final Plot
+
+SIMS      <- unique(eig_complete$SimType)
+FOCUS_RUN <- 0                       # run drawn in colour over the grey backdrop
+BAR_FILL  <- "grey70"
+STRIP_FILL <- "grey85"               # facet strip boxes, as in theme_bw
+STRIP_LINE <- "grey20"
+ANGLE_X   <- pi/7                    # projection angles; as in the original
+ANGLE_Y   <- pi/4
+PCA_H     <- 1.00                    # relative row heights
+BAR_H     <- 0.85
+OUT_W     <- 20
+OUT_H     <- 10
+SHOW_LEGEND <- FALSE
+
+project_3d <- function(x, y, z, angle_x = ANGLE_X, angle_y = ANGLE_Y, z_scale = 1) {
+  tibble(x2 = x * cos(angle_y) + y * sin(angle_y),
+         y2 = z * z_scale + x * sin(angle_x) * sin(angle_y)
+         - y * sin(angle_x) * cos(angle_y))
+}
+
+build_axes <- function(plot_df) {
+  L <- max(abs(c(plot_df$PC1, plot_df$PC2, plot_df$PC3)), na.rm = TRUE)
+  base <- tribble(
+    ~x, ~y, ~z, ~xend, ~yend, ~zend, ~label,
+    -L,  0,  0,     L,     0,     0, "PC1",
+    0, -L,  0,     0,     L,     0, "PC2",
+    0,  0, -L,     0,     0,     L, "PC3")
+  ax <- distinct(plot_df, SimType, Cycle) %>% crossing(base)
+  bind_cols(
+    ax,
+    project_3d(ax$x,    ax$y,    ax$z)    %>% rename(x_start = x2, y_start = y2),
+    project_3d(ax$xend, ax$yend, ax$zend) %>% rename(x_end   = x2, y_end   = y2)
+  ) %>%
+    mutate(x_lab = x_end, y_lab = y_end)
+}
+
+## panel builders
+pca_row <- function(d, ax, show_strip) {
+  ggplot(d, aes(x2, y2)) +
+    geom_segment(data = ax,
+                 aes(x = x_start, y = y_start, xend = x_end, yend = y_end),
+                 linewidth = 0.25, colour = "grey55", inherit.aes = FALSE) +
+    geom_text(data = ax, aes(x = x_lab, y = y_lab, label = label),
+              size = 1.5, colour = "grey35", inherit.aes = FALSE) +
+    geom_point(data = filter(d, Run != FOCUS_RUN),
+               colour = "grey85", shape = 16, alpha = 0.4, size = 0.4) +
+    geom_point(data = filter(d, Run == FOCUS_RUN), aes(colour = Cluster),
+               shape = 16, size = 0.9) +
+    facet_grid(. ~ Cycle) +
+    coord_equal() +
+    theme_void(base_size = 7) +
+    theme(legend.position = if (SHOW_LEGEND) "right" else "none",
+          # theme_void() drops the strip background, so the grey boxes behind the
+          # cycle labels have to be put back explicitly
+          strip.background.x = if (show_strip)
+            element_rect(fill = STRIP_FILL, colour = STRIP_LINE,
+                         linewidth = 0.3)
+          else element_blank(),
+          strip.text.x = if (show_strip) element_text(size = 7, margin = margin(2, 2, 2, 2))
+          else element_blank(),
+          panel.spacing = unit(0.12, "lines"),
+          plot.margin = margin(1, 1, 1, 1))
+}
+
+bar_row <- function(d, show_x) {
+  # a loess needs several runs; cycle 1 has only the single input PCA
+  smooth_d <- d %>% group_by(Cycle) %>% filter(n_distinct(Run) >= 4) %>% ungroup()
+  ggplot(d, aes(x = factor(Run), y = n_clusters)) +
+    geom_col(fill = BAR_FILL, colour = "grey30", linewidth = 0.15) +
+    {if (nrow(smooth_d))
+      geom_smooth(data = smooth_d, aes(group = 1), method = "loess",
+                  formula = y ~ x, se = FALSE, colour = "grey20", linewidth = 0.3)} +
+    facet_grid(SimType ~ Cycle) +
+    scale_y_continuous(breaks = scales::breaks_pretty(3)) +
+    labs(x = NULL, y = NULL) +
+    theme_bw(base_size = 6) +
+    theme(legend.position = "none",
+          strip.text.x = element_blank(),
+          strip.background = element_rect(fill = STRIP_FILL, colour = STRIP_LINE,
+                                          linewidth = 0.3),
+          strip.text.y = element_text(size = 7),
+          panel.grid = element_blank(),
+          panel.spacing = unit(0.12, "lines"),
+          axis.text.x = if (show_x) element_text(size = 4) else element_blank(),
+          axis.ticks.x = if (show_x) element_line(linewidth = 0.2) else element_blank(),
+          plot.margin = margin(1, 1, 1, 1))
+}
+
+## final plot
+build_figure <- function(eig_plot) {
+  plot_df <- bind_cols(eig_plot,
+                       project_3d(eig_plot$PC1, eig_plot$PC2, eig_plot$PC3))
+  axes <- build_axes(plot_df)
+  
+  clusters <- eig_plot %>%
+    group_by(SimType, Cycle, Run) %>%
+    summarise(n_clusters = n_distinct(Cluster), .groups = "drop") %>%
+    mutate(SimType = factor(SimType, levels = SIMS))
+  
+  rows <- list()
+  for (i in seq_along(SIMS)) {
+    s <- SIMS[i]
+    rows[[length(rows) + 1]] <- pca_row(filter(plot_df, SimType == s),
+                                        filter(axes,    SimType == s),
+                                        show_strip = (i == 1))
+    rows[[length(rows) + 1]] <- bar_row(filter(clusters, SimType == s),
+                                        show_x = (i == length(SIMS)))
+  }
+  wrap_plots(rows, ncol = 1,
+             heights = rep(c(PCA_H, BAR_H), length(SIMS))) +
+    plot_layout(guides = if (SHOW_LEGEND) "collect" else "keep")
+}
+
+fig <- build_figure(eig_plot)
+fig
+
+ggsave("Plots/SLiM_PCA_supplement.pdf", fig, width = 20, height = 10,
+       device = grDevices::cairo_pdf, limitsize = FALSE)
+ggsave("Plots/SLiM_PCA_supplement.png", fig, width = 20, height = 10,
+       dpi = 300, limitsize = FALSE)

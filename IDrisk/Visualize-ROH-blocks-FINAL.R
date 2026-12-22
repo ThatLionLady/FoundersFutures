@@ -3,10 +3,8 @@ library(dplyr)
 library(tidyr)
 library(data.table)
 
-m <- "25"
-
 ##### Read the PLINK output
-roh_data <- read.table(paste0("ROH/m", m, ".hom"), header = TRUE)
+roh_data <- read.table(paste0("ROH/m25.hom"), header = TRUE)
 names(roh_data) <- c('FID', 'ID', 'PHE', 'CHR', 'SNP1', 'SNP2', 'Start', 'End', 'KB', "NSNP","DENSITY", "PHOM", "PHET")
 # Convert PLINK ROH length in bases from Kb to match bcftools
 roh_data$Length <- roh_data$KB * 1000
@@ -72,8 +70,8 @@ ggplot(roh_summary, aes(x = ID, y = Count, fill = factor(LengthCategory, levels 
   theme_minimal() +
   theme(axis.text.x = element_text(angle = 90, hjust = 1))
 
-ggsave(paste0("ROH/Plots/m", m, "_ROH_lengths_all.pdf"))
-ggsave(paste0("ROH/Plots/m", m, "_ROH_lengths_all.png"))
+ggsave(paste0("ROH/Plots/m25_ROH_lengths_all.pdf"))
+ggsave(paste0("ROH/Plots/m25_ROH_lengths_all.png"))
 
 ####### gt500KB ####### 
 # Summarize counts per individual and threshold
@@ -100,8 +98,8 @@ ggplot(roh_summary, aes(x = ID, y = Count, fill = factor(LengthCategory, levels 
   theme_minimal() +
   theme(axis.text.x = element_text(angle = 90, hjust = 1))
 
-ggsave(paste0("ROH/Plots/m", m, "_ROH_lengths_gt500KB.pdf"))
-ggsave(paste0("ROH/Plots/m", m, "_ROH_lengths_gt500KB.png"))
+ggsave(paste0("ROH/Plots/m25_ROH_lengths_gt500KB.pdf"))
+ggsave(paste0("ROH/Plots/m25_ROH_lengths_gt500KB.png"))
 
 ####### gt1MB ####### 
 # Summarize counts per individual and threshold
@@ -128,8 +126,8 @@ ggplot(roh_summary, aes(x = ID, y = Count, fill = factor(LengthCategory, levels 
   theme_minimal() +
   theme(axis.text.x = element_text(angle = 90, hjust = 1))
 
-ggsave(paste0("ROH/Plots/m", m, "_ROH_lengths_gt1MB.pdf"))
-ggsave(paste0("ROH/Plots/m", m, "_ROH_lengths_gt1MB.png"))
+ggsave(paste0("ROH/Plots/m25_ROH_lengths_gt1MB.pdf"))
+ggsave(paste0("ROH/Plots/m25_ROH_lengths_gt1MB.png"))
 
 ################################################ CALCULATE FRoH
 
@@ -183,7 +181,7 @@ ggplot(froh_results, aes(y = Sample, x = FROH_1Mb, fill = Group)) +
   scale_y_discrete(limits = rev) +
   theme_minimal()
 
-ggsave(paste0("ROH/Plots/_m", m, "_FRoH_1Mb.pdf"), width = 10, height = 5)
+ggsave(paste0("ROH/Plots/_m25_FRoH_1Mb.pdf"), width = 10, height = 5)
 
 ggplot(froh_results, aes(y = Sample, x = FROH_2Mb, fill = Group)) +
   geom_col() +
@@ -191,7 +189,7 @@ ggplot(froh_results, aes(y = Sample, x = FROH_2Mb, fill = Group)) +
   scale_y_discrete(limits = rev) +
   theme_minimal()
 
-ggsave(paste0("ROH/Plots/_m", m, "_FRoH_2Mb.pdf"), width = 10, height = 5)
+ggsave(paste0("ROH/Plots/_m25_FRoH_2Mb.pdf"), width = 10, height = 5)
   
 ################################################ Cumulative ROH Plot
 

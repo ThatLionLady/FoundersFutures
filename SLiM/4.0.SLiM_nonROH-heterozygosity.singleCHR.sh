@@ -25,7 +25,7 @@ LOG="${LAUNCH_DIR}/Logs/${TIME}_$(hostname)_${SCRIPT}.log"
 # Environment Check
 ########################################
 
-REQUIRED_TOOLS=("vcftools")
+REQUIRED_TOOLS=("vcftools" "bcftools" "parallel")
 
 for tool in "${REQUIRED_TOOLS[@]}"; do
     if ! command -v "$tool" &> /dev/null; then
@@ -33,6 +33,12 @@ for tool in "${REQUIRED_TOOLS[@]}"; do
         exit 1
     fi
 done
+
+# bcftools +split is a plugin, not a built-in subcommand
+if ! bcftools plugin -l 2>/dev/null | grep -qw split; then
+    echo "[ERROR] bcftools plugin 'split' not found (check BCFTOOLS_PLUGINS)." | tee -a "$LOG"
+    exit 1
+fi
 
 ########################################
 # Functions
@@ -81,7 +87,9 @@ trap 'echo "[ERROR] $(date): Script failed at line $LINENO (exit code: $?)" ' ER
 # Clean exit on Ctrl+C or job termination
 cleanup() {
     echo "[INFO] $(date): Received termination signal. Cleaning up..."
-    # Example cleanup steps: rm -f temp_*
+    # Remove the per-cycle split directory if one is open; it is regenerated
+    # in a single pass, so nothing is lost by discarding it.
+    [[ -n "${CURRENT_SPLIT:-}" ]] && rm -rf "${CURRENT_SPLIT}"
     end_function "Script (terminated early)"
     exit 1
 }
@@ -94,6 +102,8 @@ trap cleanup SIGINT SIGTERM
 mkdir -p VCFtools/
 mkdir -p HET/
 mkdir -p Lists/
+mkdir -p Split/
+CURRENT_SPLIT=""
 
 # Function to run the samples in parallel
 parallel_task(){
@@ -102,49 +112,60 @@ parallel_task(){
     SIM_NAME=$3
     RUN_NAME=$4
     CYCLE=$5
-    VCF=$6
+    SPLIT_DIR=$6
+    IN_VCF="${SPLIT_DIR}/${SAMPLE}.vcf"
 
     BFILE=A1_${SIM_NAME}${RUN_NAME}_${CYCLE}_${SAMPLE}
     vcftools_LOG=Logs/vcftools_A1_${SIM_NAME}${RUN_NAME}_${CYCLE}.log
-    > "${vcftools_LOG}"
 
     BED="BED/roh_${BFILE}.bed"
-    ROH_VCF="VCFtools/noROH_indiv_${BFILE}.vcf.gz"
+    ROH_VCF="VCFtools/noROH_indiv_${BFILE}.vcf"
     OUT="HET/noROH_indiv_${BFILE}"
 
     START_TIME=$(date +%s)
     echo "$(date) START: ${SAMPLE} (${BFILE})" >> "${vcftools_LOG}"
 
-	if [[ ! -f "${ROH_VCF}" ]]; then
+    if [[ -s "${OUT}.het" ]]; then
+        echo "$(date) SKIPPING: ${SAMPLE} (${BFILE}) .het already exists."
+        return 0
+    fi
+
+    if [[ ! -s "${IN_VCF}" ]]; then
+        echo "$(date) ERROR: split VCF missing for ${SAMPLE} (${IN_VCF})"
+        echo "$(date) ERROR: split VCF missing for ${SAMPLE} (${IN_VCF})" >> "${vcftools_LOG}"
+        return 1
+    fi
+
+    if [[ ! -s "${ROH_VCF}" ]]; then
 
         echo "INFO: ${ROH_VCF} does not exist"
 
-		if [[ ! -f ${BED} ]]; then
+        if [[ ! -f ${BED} ]]; then
 
-	    	echo "$(date) WARNING: BED file missing for ${BFILE}, no sites excluded from VCF" >> "${vcftools_LOG}"
-	    	echo "$(date) WARNING: ${SAMPLE} (${BFILE}) has no BED file, ie no ROH > 2Mb. VCF does not exclude sites."
-	    	# Run vcftools, and catch failures
-	    	vcftools --gzvcf ${VCF} --indv ${SAMPLE} --recode --stdout | gzip -c > ${ROH_VCF}
-		
-		else
+            echo "$(date) WARNING: BED file missing for ${BFILE}, no sites excluded from VCF" >> "${vcftools_LOG}"
+            echo "$(date) WARNING: ${SAMPLE} (${BFILE}) has no BED file, ie no ROH > 2Mb. VCF does not exclude sites."
+            # Run vcftools, and catch failures
+            vcftools --vcf ${IN_VCF} --indv ${SAMPLE} --recode --stdout > ${ROH_VCF}
+        
+        else
 
-			# Run vcftools, and catch failures
-	    	vcftools --gzvcf ${VCF} --indv ${SAMPLE} --exclude-bed ${BED} --recode --stdout | gzip -c > ${ROH_VCF}
+            # Run vcftools, and catch failures
+            vcftools --vcf ${IN_VCF} --indv ${SAMPLE} --exclude-bed ${BED} --recode --stdout > ${ROH_VCF}
 
-	    fi
+        fi
 
-	else
-		echo "$(date) SKIPPING: ${SAMPLE} (${BFILE}) VCF already exists."
-	fi
+    else
+        echo "$(date) SKIPPING: ${SAMPLE} (${BFILE}) VCF already exists."
+    fi
 
-	if [[ -f ${ROH_VCF} ]]; then
+    if [[ -s ${ROH_VCF} ]]; then
 
         echo "$(date) INFO: ${ROH_VCF} exists"
 
-        if [[ ! -f "${OUT}.het" ]]; then
+        if [[ ! -s "${OUT}.het" ]]; then
 
             echo "$(date) INFO: Running VCFtools for ${OUT}"
-            vcftools --gzvcf ${ROH_VCF} --het --out "${OUT}"
+            vcftools --vcf ${ROH_VCF} --het --out "${OUT}"
 
         else
 
@@ -152,10 +173,11 @@ parallel_task(){
 
         fi
 
-        if [[ -f "${OUT}.het" ]]; then
+        if [[ -s "${OUT}.het" ]]; then
 
             echo "$(date) SUCCESS: ${SAMPLE} (${BFILE})"
             echo "$(date) SUCCESS: ${SAMPLE} (${BFILE})" >> "${vcftools_LOG}"
+            rm -f "${ROH_VCF}"
 
         else
             
@@ -164,7 +186,7 @@ parallel_task(){
         
         fi
 
-	else
+    else
 
         echo "$(date) ERROR: Failed to extract noROH VCF for ${SAMPLE} (${BFILE})"
     
@@ -180,7 +202,7 @@ export -f parallel_task
 [[ -f ~/.parallel/ignored_vars ]] || parallel --record-env
 
 # Loop through specified directories
-for SIM_DIR in Output/noSupp Output/w1Supp Output/duoSupp Output/Reintro; do
+for SIM_DIR in Output/*; do
     if [[ -d "${SIM_DIR}" ]]; then
         SIM_NAME=$(basename "${SIM_DIR}" | cut -c1 | tr '[:lower:]' '[:upper:]')
 
@@ -192,29 +214,48 @@ for SIM_DIR in Output/noSupp Output/w1Supp Output/duoSupp Output/Reintro; do
 
             echo "STARTING $(date): A1_${SIM_NAME}${RUN_NAME}"
 
-            for CYCLE in $(seq 5 5 20); do
-            	VCF=${RUN_DIR}${CYCLE}_SLiM_output.T.m0.vcf # extract CYCLE from VCF file
+            for CYCLE in $(seq 5 5 100); do
+                VCF=${RUN_DIR}${CYCLE}_SLiM_output.T.m0.vcf # extract CYCLE from VCF file
 
-            	if [[ -f "${VCF}" ]]; then
-            		echo "STARTING $(date): A1_${SIM_NAME}${RUN_NAME}_${CYCLE} (${VCF})"
+                if [[ -f "${VCF}" ]]; then
+                    echo "STARTING $(date): A1_${SIM_NAME}${RUN_NAME}_${CYCLE} (${VCF})"
 
-            		readarray -t samples < <(bcftools query -l "${VCF}")
-            		printf "%s\n" "${samples[@]}" > "Lists/samples_A1_${SIM_NAME}${RUN_NAME}_${CYCLE}.txt"
-            		parallel -j $(nproc) parallel_task ::: "${samples[@]}" ::: "A1" ::: "${SIM_NAME}" ::: "${RUN_NAME}" ::: "${CYCLE}" ::: "${VCF}"
+                    readarray -t samples < <(bcftools query -l "${VCF}")
+                    printf "%s\n" "${samples[@]}" > "Lists/samples_A1_${SIM_NAME}${RUN_NAME}_${CYCLE}.txt"
 
-				fi
-			done
-			echo "COMPLETE $(date): A1_${SIM_NAME}${RUN_NAME}"
-			echo "---"
-		done
-		echo "COMPLETE $(date): A1_${SIM_NAME}"
-		echo "----"
-	fi
+                    # One pass over the cycle VCF writes every per-sample VCF. 
+                    # Deletes at the end of the cycle, so peak disk is one cycle's worth of per-sample VCFs.
+                    SPLIT_DIR="Split/A1_${SIM_NAME}${RUN_NAME}_${CYCLE}"
+                    CURRENT_SPLIT="${SPLIT_DIR}"
+                    mkdir -p "${SPLIT_DIR}"
+
+                    NSPLIT=$(find "${SPLIT_DIR}" -name '*.vcf' | wc -l)
+                    
+                    if [[ ${NSPLIT} -ne ${#samples[@]} ]]; then
+                        echo "$(date) SPLIT: ${#samples[@]} samples -> ${SPLIT_DIR}"
+                        rm -f "${SPLIT_DIR}"/*.vcf
+                        bcftools +split "${VCF}" -Ov -o "${SPLIT_DIR}"
+                    else
+                        echo "$(date) SPLIT: ${SPLIT_DIR} already complete (${NSPLIT} files)"
+                    fi
+
+                    parallel -j $(nproc) parallel_task ::: "${samples[@]}" ::: "A1" ::: "${SIM_NAME}" ::: "${RUN_NAME}" ::: "${CYCLE}" ::: "${SPLIT_DIR}" \
+                        || echo "$(date) WARNING: one or more sample jobs failed in A1_${SIM_NAME}${RUN_NAME}_${CYCLE}"
+
+                    rm -rf "${SPLIT_DIR}"
+                    CURRENT_SPLIT=""
+
+                fi
+            done
+            echo "COMPLETE $(date): A1_${SIM_NAME}${RUN_NAME}"
+            echo "---"
+        done
+        echo "COMPLETE $(date): A1_${SIM_NAME}"
+        echo "----"
+    fi
 done
 echo "COMPLETE $(date): A1"
 echo "-----"
 echo
 
 echo "ALL DONE. Proceed to SLiM_nonROH-het-per-kb.R"
-
-

@@ -317,106 +317,6 @@ p_Rel_king <- ggplot(
   labs(x = "Cycle", y = "Mean Kinship (KING)") + theme_minimal() + theme(legend.position = "none")
 p_Rel_king
 
-### --- ADD rab Kinship --- REQUIRES sample_summary from 7.1.plot_ngsRelate.R
-
-summary_data_rel_rab <- sample_summary %>%
-  group_by(Simulation, Cycle) %>%
-  #filter(Cycle %in% c(0,5,10,15,20)) %>%
-  summarise(
-    mean_value = mean(mean_F, na.rm = TRUE),
-    sd_value   = sd(mean_F, na.rm = TRUE),
-    n          = n(),
-    
-    se         = sd_value / sqrt(n),
-    
-    lower_CI   = mean_value - 1.96 * se,
-    upper_CI   = mean_value + 1.96 * se,
-    
-    .groups = "drop"
-  )
-
-summary_data_rel_rab$Sim <- factor(
-  summary_data_rel_rab$Simulation,
-  levels = c("R", "N", "W", "D")
-)
-
-p_Rel_rab <- ggplot(
-  summary_data_rel_rab,
-  aes(x = Cycle, y = mean_value,
-      group = Sim, color = Sim, fill = Sim)
-) +
-  geom_ribbon(aes(ymin = lower_CI, ymax = upper_CI), alpha = 0.15, color = NA) +
-  geom_line(linewidth = 1) +
-  geom_point(
-    data = filter(summary_data_rel_rab, Cycle %in% c(0, 10, 20)),
-    aes(x = Cycle, y = mean_value),
-    inherit.aes = TRUE,
-    color = "black",
-    size = 1
-  ) +
-  geom_text_repel(
-    data = filter(summary_data_rel_rab, Cycle %in% c(0, 10, 20)),
-    aes(x = Cycle, y = mean_value, label = sprintf("%.2f", mean_value)),
-    color = "black",
-    size = 3,
-    box.padding = 0.4,
-    point.padding = 0.3,
-    segment.color = "grey50",
-    max.overlaps = Inf
-  ) +
-  labs(x = "Cycle", y = "Mean Kinship (rab)") + theme_minimal() + theme(legend.position = "none")
-p_Rel_rab
-
-### --- ADD F1 Kinship --- REQUIRES sample_summary from 7.1.plot_ngsRelate.R
-
-summary_data_rel_F1 <- merged_results %>%
-  group_by(Simulation, Cycle) %>%
-  #filter(Cycle %in% c(0,5,10,15,20)) %>%
-  summarise(
-    mean_value = mean(mean_F, na.rm = TRUE),
-    sd_value   = sd(mean_F, na.rm = TRUE),
-    n          = n(),
-    
-    se         = sd_value / sqrt(n),
-    
-    lower_CI   = mean_value - 1.96 * se,
-    upper_CI   = mean_value + 1.96 * se,
-    
-    .groups = "drop"
-  )
-
-summary_data_rel_F1$Sim <- factor(
-  summary_data_rel_F1$Simulation,
-  levels = c("R", "N", "W", "D")
-)
-
-p_Rel_F1 <- ggplot(
-  summary_data_rel_F1,
-  aes(x = Cycle, y = mean_value,
-      group = Sim, color = Sim, fill = Sim)
-) +
-  geom_ribbon(aes(ymin = lower_CI, ymax = upper_CI), alpha = 0.15, color = NA) +
-  geom_line(linewidth = 1) +
-  geom_point(
-    data = filter(summary_data_rel_F1, Cycle %in% c(0, 10, 20)),
-    aes(x = Cycle, y = mean_value),
-    inherit.aes = TRUE,
-    color = "black",
-    size = 1
-  ) +
-  geom_text_repel(
-    data = filter(summary_data_rel_F1, Cycle %in% c(0, 10, 20)),
-    aes(x = Cycle, y = mean_value, label = sprintf("%.2f", mean_value)),
-    color = "black",
-    size = 3,
-    box.padding = 0.4,
-    point.padding = 0.3,
-    segment.color = "grey50",
-    max.overlaps = Inf
-  ) +
-  labs(x = "Cycle", y = "Mean Inbreeding (F)") + theme_minimal() + theme(legend.position = "none")
-p_Rel_F1
-
 ### --- ADD theta Kinship --- REQUIRES sample_summary from 7.1.plot_ngsRelate.R
 
 summary_data_rel_theta <- sample_summary %>%
@@ -467,8 +367,7 @@ p_Rel_theta <- ggplot(
   labs(x = "Cycle", y = "Mean Kinship (theta)") + theme_minimal() + theme(legend.position = "none")
 p_Rel_theta
 
-
-### --- ADD FROH > 1Mb --- REQUIRES merged_results from 6.0.SLiM_plot_ID_risk--edit4FINAL.R
+### --- ADD FROH > 1Mb --- REQUIRES merged_results from 6.0.SLiM_plot_ID_risk--FINAL.R
 
 colnames(merged_results)
 
@@ -520,59 +419,7 @@ p_FROH <- ggplot(
   labs(x = "Cycle", y = "Mean FRoH") + theme_minimal() + theme(legend.position = "none")
 p_FROH
 
-### --- ADD FROH > 1Mb --- REQUIRES merged_results from 6.0.SLiM_plot_ID_risk--edit4FINAL.R
-
-colnames(merged_results)
-
-summary_data_FROH2 <- merged_results %>%
-  group_by(Simulation, Cycle) %>%
-  #filter(Cycle %in% c(0,5,10,15,20)) %>%
-  summarise(
-    mean_value = mean(FROH_2Mb, na.rm = TRUE),
-    sd_value   = sd(FROH_2Mb, na.rm = TRUE),
-    n          = n(),
-    
-    se         = sd_value / sqrt(n),
-    
-    lower_CI   = mean_value - 1.96 * se,
-    upper_CI   = mean_value + 1.96 * se,
-    
-    .groups = "drop"
-  )
-
-summary_data_FROH2$Sim <- factor(
-  summary_data_FROH2$Simulation,
-  levels = c("R", "N", "W", "D")
-)
-
-p_FROH2 <- ggplot(
-  summary_data_FROH2,
-  aes(x = Cycle, y = mean_value,
-      group = Sim, color = Sim, fill = Sim)
-) +
-  geom_ribbon(aes(ymin = lower_CI, ymax = upper_CI), alpha = 0.15, color = NA) +
-  geom_line(linewidth = 1) +
-  geom_point(
-    data = filter(summary_data_FROH2, Cycle %in% c(0, 10, 20)),
-    aes(x = Cycle, y = mean_value),
-    inherit.aes = TRUE,
-    color = "black",
-    size = 1
-  ) +
-  geom_text_repel(
-    data = filter(summary_data_FROH2, Cycle %in% c(0, 10, 20)),
-    aes(x = Cycle, y = mean_value, label = sprintf("%.2f", mean_value)),
-    color = "black",
-    size = 3,
-    box.padding = 0.4,
-    point.padding = 0.3,
-    segment.color = "grey50",
-    max.overlaps = Inf
-  ) +
-  labs(x = "Cycle", y = "Mean FRoH") + theme_minimal() + theme(legend.position = "none")
-p_FROH2
-
-### --- ADD HET per KB --- REQUIRES merged_results from 6.0.SLiM_plot_ID_risk--edit4FINAL.R
+### --- ADD HET per KB --- REQUIRES merged_results from 6.0.SLiM_plot_ID_risk--FINAL.R
 
 summary_data_HpK <- merged_results %>%
   group_by(Simulation, Cycle) %>%
@@ -628,15 +475,8 @@ p_IDrisk
 p_Het
 p_HpK
 p_FROH
-p_Rel_F1
 p_Rel_theta
-p_Rel_rab
 p_Rel_king
-
-# Combine plots
-plot <- p_IDrisk / (p_Het + p_Rel_F1 + p_Rel_theta + p_Nt ) +
-  plot_layout(heights = c(1, 2))
-plot
 
 # FINAL plot
 plot <- p_IDrisk + p_Nt + p_FROH + p_Het + p_Rel_theta + p_Rel_king +

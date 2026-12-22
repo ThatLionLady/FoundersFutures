@@ -81,10 +81,10 @@ trap cleanup SIGINT SIGTERM
 OUTPUT="compiled_data.csv"
 
 # Print header to output file
-echo "Sim,Run,cycle,N(t-1),N(t),Ne_heterozygosity,heterozygosity,inbreeding_load" > "$OUTPUT"
+echo "Sim,Run,cycle,N(t-1),N(t),heterozygosity" > "$OUTPUT"
 
 # Loop through specified directories
-for SIM_DIR in Output/noSupp Output/Reintro Output/w1Supp Output/duoSupp; do
+for SIM_DIR in Output/*; do
     if [[ -d "$SIM_DIR" ]]; then
         SIM_NAME=$(basename "$SIM_DIR" | cut -c1 | tr '[:lower:]' '[:upper:]')
         

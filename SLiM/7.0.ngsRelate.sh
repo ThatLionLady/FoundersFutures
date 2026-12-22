@@ -22,6 +22,30 @@ LOG="${LAUNCH_DIR}/Logs/${TIME}_$(hostname)_${SCRIPT}.log"
 } > ${LOG}
 
 ########################################
+# Environment Check
+########################################
+
+REQUIRED_TOOLS=("ngsRelate" "bcftools" "parallel")
+
+for tool in "${REQUIRED_TOOLS[@]}"; do
+    if ! command -v "$tool" &> /dev/null; then
+        echo "[ERROR] Required tool '$tool' not found in PATH." | tee -a "$LOG"
+        exit 1
+    fi
+done
+
+########################################
+# Parallelism
+########################################
+
+# ngsRelate threads x concurrent VCFs. The loop used to be serial with -p 10,
+# so only 10 of the machine's cores were ever busy. Keep THREADS*JOBS at or
+# just under the core count; shift the split toward JOBS if the per-VCF timings
+# in Logs/*_timing.log show poor scaling with threads.
+THREADS=5
+JOBS=6
+
+########################################
 # Functions
 ########################################
 
@@ -77,61 +101,114 @@ trap cleanup SIGINT SIGTERM
 # Script
 ########################################
 
-mkdir -p Relatedness
+mkdir -p Relatedness Lists
 
-# Loop through specified directories
-for SIM_DIR in Output/noSupp Output/w1Supp Output/duoSupp Output/Reintro; do
-    if [[ -d "${SIM_DIR}" ]]; then
-        SIM_NAME=$(basename "${SIM_DIR}" | cut -c1 | tr '[:lower:]' '[:upper:]')
+echo "##################################################"
+echo "$(date): Running Relatedness on SLiM Output"
 
-        echo "STARTING $(date): A1_${SIM_NAME}"
-        
-        # Loop through Run directories inside each sim directory
-        for RUN_DIR in $SIM_DIR/Run*/; do
-            RUN_NAME=$(basename "$RUN_DIR" | sed 's/[^0-9]//g')  # Extract only the numeric part
+run_one(){
+    SIM_NAME=$1
+    RUN_NAME=$2
+    CYCLE=$3
+    VCF=$4
 
-            echo "STARTING $(date): A1_${SIM_NAME}${RUN_NAME}"
+    BFILE=A1_${SIM_NAME}${RUN_NAME}_${CYCLE}
+    OUT=Relatedness/rel_${BFILE}.res
+    LIST=Lists/samples_A1_${SIM_NAME}${RUN_NAME}_${CYCLE}.txt
 
-            for CYCLE in $(seq 2 20); do
-            	VCF=${RUN_DIR}${CYCLE}_SLiM_output.T.m0.vcf # extract CYCLE from VCF file
-            	BFILE=A1_${SIM_NAME}${RUN_NAME}_${CYCLE}
-            	OUT=Relatedness/rel_${BFILE}.res
+    if [[ ! -s "${LIST}" ]]; then
+        bcftools query -l "${VCF}" > "${LIST}"
+    fi
 
-                if [[ ! -f "Lists/samples_A1_${SIM_NAME}${RUN_NAME}_${CYCLE}.txt" ]]; then
+    if [[ -s ${OUT} ]]; then
+        echo "Skipping $(date): ${BFILE} already done"
+        return 0
+    fi
 
-                    readarray -t samples < <(bcftools query -l "${VCF}")
-                    printf "%s\n" "${samples[@]}" > "Lists/samples_A1_${SIM_NAME}${RUN_NAME}_${CYCLE}.txt"
+    echo "STARTING $(date): ${BFILE}"
+    START_TIME=$(date +%s)
+    ngsRelate -h "${VCF}" -A AF -T GT -c 1 -O "${OUT}" -p ${THREADS}
+    end_function "${BFILE} relatedness" >> "Logs/${TIME}_$(hostname)_timing.log"
 
-                fi
+    if [[ -s ${OUT} ]]; then
+        echo "COMPLETE $(date): ${BFILE}"
+    else
+        echo "ERROR: ${BFILE} failed to get relatedness"
+        return 1
+    fi
+}
+export -f run_one end_function
+export THREADS TIME
 
-            	if [[ -f ${VCF} ]]; then
-
-                    if [[ -f ${OUT} ]]; then
-
-                        echo "Skipping $(date): A1_${SIM_NAME}${RUN_NAME}_${CYCLE} already done"
-
-                    else
-
-    	            	echo "STARTING $(date): A1_${SIM_NAME}${RUN_NAME}_${CYCLE}"
-                        START_TIME=$(date +%s)
-    	            	"/home/ubuntu/USS/caitlin/Programs/ngsRelate/ngsRelate" -h "${VCF}" -A AF -T GT -c 1 -O "${OUT}" -p 10 
-                        end_function "${BFILE} relatedness" >> "Logs/${TIME}_$(hostname)_timing.log"
-
-                    fi
-
-					if [[ -f ${OUT} ]]; then
-						echo "COMPLETE $(date): ${BFILE}"
-					else
-						echo "ERROR: ${BFILE} failed to get relatedness"
-					fi
-				else
-					echo "ERROR: ${VCF} not found"
-				fi
-			done
-			echo "COMPLETE $(date): A1_${SIM_NAME}${RUN_NAME}"
-			echo "---"
-		done
-		echo "COMPLETE $(date): A1_${SIM_NAME}"
-		echo "----"
-	fi
+# Build task list to do one `parallel` call covers every model, run, and cycle.
+TASKS=$(mktemp)
+NTASK=0
+for SIM_DIR in Output/*; do
+    [[ -d "${SIM_DIR}" ]] || continue
+    SIM_NAME=$(basename "${SIM_DIR}" | cut -c1 | tr '[:lower:]' '[:upper:]')
+    for RUN_DIR in $SIM_DIR/Run*/; do
+        RUN_NAME=$(basename "$RUN_DIR" | sed 's/[^0-9]//g')
+        for CYCLE in $(seq 5 5 100); do
+            VCF=${RUN_DIR}${CYCLE}_SLiM_output.T.m0.vcf
+            if [[ -f "${VCF}" ]]; then
+                echo "${SIM_NAME} ${RUN_NAME} ${CYCLE} ${VCF}" >> "${TASKS}"
+                NTASK=$((NTASK + 1))
+            else
+                echo "ERROR: ${VCF} not found"
+            fi
+        done
+    done
 done
+
+echo "$(date): ${NTASK} VCFs to process, ${JOBS} concurrent x ${THREADS} threads"
+parallel -j ${JOBS} --colsep ' ' run_one {1} {2} {3} {4} :::: "${TASKS}" \
+    || echo "$(date) WARNING: one or more VCFs failed; grep ERROR in this log"
+rm -f "${TASKS}"
+
+echo "##################################################"
+echo "$(date): Running Relatedness on Input"
+echo
+
+IN_DIR="Script-Backup/SLiM/F&F_Input/"
+TRUE_FOUNDERS="${IN_DIR}A1.TrueFounders.vcf"
+REINTRODUCED="${IN_DIR}A1.Reintroduced.vcf"
+
+for SIM_NAME in R N W D O; do
+    if [[ "${SIM_NAME}" == "R" ]]; then
+        VCF=$REINTRODUCED
+        SRC=""
+    else
+        VCF=$TRUE_FOUNDERS
+        SRC=$([[ "${SIM_NAME}" == "N" ]] && echo "" || echo "Relatedness/rel_A1_N0_0.res")
+    fi
+
+    OUT=Relatedness/rel_A1_${SIM_NAME}0_0.res
+    LIST=Lists/samples_A1_${SIM_NAME}0_0.txt
+
+    if [[ ! -f "${VCF}" ]]; then
+        echo "ERROR: ${VCF} not found"
+        continue
+    fi
+
+    [[ -s "${LIST}" ]] || bcftools query -l "${VCF}" > "${LIST}"
+
+    if [[ -s ${OUT} ]]; then
+        echo "Skipping $(date): A1_${SIM_NAME}0_0 already done"
+    elif [[ -n "${SRC}" && -s "${SRC}" ]]; then
+        cp "${SRC}" "${OUT}"
+        echo "COPIED $(date): ${SIM_NAME} from the true-founder result"
+    else
+        echo "STARTING $(date): A1_${SIM_NAME}0_0"
+        START_TIME=$(date +%s)
+        ngsRelate -h "${VCF}" -A AF -T GT -c 1 -O "${OUT}" -p $((THREADS * JOBS))
+        end_function "${SIM_NAME} ZERO relatedness" >> "Logs/${TIME}_$(hostname)_timing.log"
+    fi
+
+    if [[ -s ${OUT} ]]; then
+        echo "COMPLETE $(date): ${SIM_NAME}"
+    else
+        echo "ERROR: ${SIM_NAME} failed to get relatedness"
+    fi
+done
+
+end_function "Relatedness (all)"

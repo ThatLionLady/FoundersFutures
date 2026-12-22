@@ -22,6 +22,30 @@ LOG="${LAUNCH_DIR}/Logs/${TIME}_$(hostname)_${SCRIPT}.log"
 } > ${LOG}
 
 ########################################
+# Environment Check
+########################################
+
+REQUIRED_TOOLS=("VCF2PCACluster" "parallel")
+
+for tool in "${REQUIRED_TOOLS[@]}"; do
+    if ! command -v "$tool" &> /dev/null; then
+        echo "[ERROR] Required tool '$tool' not found in PATH." | tee -a "$LOG"
+        exit 1
+    fi
+done
+
+########################################
+# Parallelism
+########################################
+
+# Sized for a 15-core instance: THREADS x JOBS = 15. The loop used to be serial
+# with -Threads 4, so 11 cores sat idle. VCF2PCACluster holds the genotype
+# matrix in memory (~0.5-2 GB per VCF at plateau population size), so if this
+# instance is RAM-limited drop JOBS before dropping THREADS.
+THREADS=3
+JOBS=5
+
+########################################
 # Functions
 ########################################
 
@@ -79,46 +103,59 @@ trap cleanup SIGINT SIGTERM
 
 mkdir -p PCAs
 
-# Loop through specified directories
-for SIM_DIR in Output/noSupp Output/w1Supp Output/duoSupp Output/Reintro; do
-    if [[ -d "${SIM_DIR}" ]]; then
-        SIM_NAME=$(basename "${SIM_DIR}" | cut -c1 | tr '[:lower:]' '[:upper:]')
+run_one(){
+    SIM_NAME=$1
+    RUN_NAME=$2
+    CYCLE=$3
+    VCF=$4
 
-        echo "STARTING $(date): A1_${SIM_NAME}"
-        
-        # Loop through Run directories inside each sim directory
-        for RUN_DIR in $SIM_DIR/Run*/; do
-            RUN_NAME=$(basename "$RUN_DIR" | sed 's/[^0-9]//g')  # Extract only the numeric part
+    BFILE=A1_${SIM_NAME}${RUN_NAME}_${CYCLE}
+    OUT=PCAs/${BFILE}
 
-            echo "STARTING $(date): A1_${SIM_NAME}${RUN_NAME}"
+    if [[ -s ${OUT}.eigenval ]]; then
+        echo "INFO: Skipping ${BFILE}. ${OUT}.eigenval exists."
+        return 0
+    fi
 
-            for CYCLE in $(seq 2 20); do
-            	VCF=${RUN_DIR}${CYCLE}_SLiM_output.T.m0.vcf # extract CYCLE from VCF file
-            	BFILE=A1_${SIM_NAME}${RUN_NAME}_${CYCLE}
-            	OUT=PCAs/${BFILE}
+    echo "STARTING $(date): ${BFILE}"
+    START_TIME=$(date +%s)
+    VCF2PCACluster --InVCF ${VCF} --OutPut ${OUT} -Threads ${THREADS}
+    end_function "${BFILE} PCA" >> "Logs/${TIME}_$(hostname)_timing.log"
 
-            	if [[ -f ${VCF} ]]; then
+    if [[ -s ${OUT}.eigenval ]]; then
+        echo "COMPLETE $(date): ${BFILE}"
+    else
+        echo "ERROR: ${BFILE} produced no eigenval"
+        return 1
+    fi
+}
+export -f run_one end_function
+export THREADS TIME
 
-    	            echo "STARTING $(date): A1_${SIM_NAME}${RUN_NAME}_${CYCLE}"
+# One task list over every model, run and cycle for a single `parallel` call
 
-                    if [[ ! -f ${OUT}.eigenval ]]; then
-
-    	               VCF2PCACluster --InVCF ${VCF} --OutPut ${OUT} -Threads 4
-
-                    else
-                        echo "INFO: Skipping. ${OUT}.eigenval exists."
-                    fi
-
-				else
-					echo "ERROR: ${VCF} not found"
-				fi
-			done
-			echo "COMPLETE $(date): A1_${SIM_NAME}${RUN_NAME}"
-			echo "---"
-		done
-		echo "COMPLETE $(date): A1_${SIM_NAME}"
-		echo "----"
-	fi
+TASKS=$(mktemp)
+NTASK=0
+for SIM_DIR in Output/*; do
+    [[ -d "${SIM_DIR}" ]] || continue
+    SIM_NAME=$(basename "${SIM_DIR}" | cut -c1 | tr '[:lower:]' '[:upper:]')
+    for RUN_DIR in $SIM_DIR/Run*/; do
+        RUN_NAME=$(basename "$RUN_DIR" | sed 's/[^0-9]//g')
+        for CYCLE in $(seq 5 5 100); do
+            VCF=${RUN_DIR}${CYCLE}_SLiM_output.T.m0.vcf
+            if [[ -f "${VCF}" ]]; then
+                echo "${SIM_NAME} ${RUN_NAME} ${CYCLE} ${VCF}" >> "${TASKS}"
+                NTASK=$((NTASK + 1))
+            else
+                echo "ERROR: ${VCF} not found"
+            fi
+        done
+    done
 done
 
+echo "$(date): ${NTASK} VCFs to process, ${JOBS} concurrent x ${THREADS} threads"
+parallel -j ${JOBS} --colsep ' ' run_one {1} {2} {3} {4} :::: "${TASKS}" \
+    || echo "$(date) WARNING: one or more VCFs failed; grep ERROR in this log"
+rm -f "${TASKS}"
 
+end_function "PCA (all ${NTASK} VCFs)"

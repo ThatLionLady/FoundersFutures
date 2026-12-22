@@ -2,15 +2,19 @@ library(data.table)
 library(dplyr)
 library(ggplot2)
 
-# Uses: per cycle roh file ex. ROH/ROH_A1_N0_10.hom
+# Uses: 
+#       per cycle roh file ex. ROH/ROH_A1_N0_10.hom
 #       per sample het output ex. VCFtools/noROH_indiv_A1_N0_10_i0.het
 #       per sample bed file ex. BED/roh_A1_N0_10_i0.bed
+# Creates:
+#       heterozygosity_per_kb_all_samples.csv
+#       Plots/HET_PER_KB_scale_Run_variation.pdf
 
-setwd("ZDC/SLiM")
+setwd("ZDC/FF-Century-SLiM/")
 
 # Define chromosomes and simulation directories
 chromosomes <- c("A1")
-sim_dirs <- c("N", "W", "R", "D")
+sim_dirs <- c("N", "W", "R", "D", "O")
 
 # Load chromosome lengths from reference file
 fai <- fread('References/LionRefs/LionRef.fasta.fai', header=FALSE)
@@ -31,20 +35,23 @@ for (chr in chromosomes) {
     
     for (run in 0:9) { # Assuming 10 runs
       cat(sprintf("    Processing Run %d for Chromosome %s, Simulation %s\n", run, chr, sim_name))
-
-      for (cycle in seq(5, 20, 5)) { # feature every 5 cycles for 20 cycles
+      
+      for (cycle in seq(5, 100, 5)) { # feature every 5 cycles for 20 cycles
         # Define the path to the ROH file
-        sample_file <- paste0("Lists/samples_", chr, "_", sim_name, run, "_", cycle, ".txt")
+        # Roster from the PLINK .hom.indiv (one row per individual, col 2 = IID).
+        # Lists/samples_*.txt was written by 4.0.SLiM_nonROH-heterozygosity.sh,
+        # which the streaming step 4 replaced, so those files no longer exist.
+        indiv_file <- paste0("ROH/ROH_", chr, "_", sim_name, run, "_", cycle, ".hom.indiv")
         
         # Check if the file exists
-        if (file.exists(sample_file)) {
+        if (file.exists(indiv_file)) {
           cat(sprintf("      Processing Run %d for Chromosome %s, Simulation %s Cycle %d\n", run, chr, sim_name, cycle))
           
           # Loop through samples and compute heterozygosity per kb
-          samples <- readLines(sample_file)
+          samples <- as.character(fread(indiv_file, header = TRUE)[[2]])
           total_samples <- length(samples)
           sample_counter <- 1
-
+          
           for (SAMPLE in samples) {
             cat(sprintf("        Processing Sample %d of %d: %s\n", sample_counter, total_samples, SAMPLE))
             sample_counter <- sample_counter + 1
@@ -101,11 +108,11 @@ for (chr in chromosomes) {
             het_df$Chromosome <- chr
             
             # Append to results
-            het_results_list <- append(het_results_list, list(het_df))
+            het_results_list[[length(het_results_list) + 1L]] <- het_df
           } # end sample loop
         } else {
-          cat(sprintf("      Missing files for Cycle %d, Run %d: %s or %s\n", cycle, run, het_file, roh_bed_file))
-       } # end error from file check
+          cat(sprintf("      Missing roster for Cycle %d, Run %d: %s\n", cycle, run, indiv_file))
+        } # end error from file check
       } # end cycle loop
     } # end run lopp
   } # end simulation loop
@@ -113,13 +120,14 @@ for (chr in chromosomes) {
 
 # Combine all results into a single data.table
 het_results <- rbindlist(het_results_list)
+nrow(het_results)
 
 # Save all results to a single CSV file
 output_file <- "heterozygosity_per_kb_all_samples.csv"
 write.table(het_results, file=output_file, sep=",", quote=FALSE, row.names=FALSE)
 
 het_results <- het_results %>%
-  mutate(Simulation = factor(Simulation, levels = c("R", "N", "W", "D")))
+  mutate(Simulation = factor(Simulation, levels = c("R", "N", "W", "D", "O")))
 
 # Check for Variation
 het_results %>%

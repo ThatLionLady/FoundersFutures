@@ -7,6 +7,7 @@ initialize() {
     initializeSLiMModelType("nonWF");
     defineConstant("K", 500); // carrying capacity
     initializeSLiMOptions(keepPedigrees = T); // Keep pedigrees
+    initializeTreeSeq();  // PATCH: founder ancestry recoverable via pyslim
     initializeSex("A"); // Simulate separate sexes
     initializeMutationRate(6.43e-9);  // Mutation rate for lions (DOI: 10.1101/2024.04.06.587788)
     defineConstant("MU", 6.43e-9); // mutation rate (for use in user-defined function)
@@ -17,18 +18,26 @@ initialize() {
                                         // FYI: Genome length of 2297036696 2.3G (sum(fai$length) in R)
     initializeRecombinationRate(1.2e-8);  // Recombination rate for cats (from literature <- where did I find this?)
 
+    // PATCH: poaching hazard. 21% of founders lost 2018-2022 (Briers-Louw et al. 2025)
+    // => 0.79^(1/5) survival => r ~ 0.043/yr, split 70:30 male:female. Per-sex hazards are
+    // derived so the overall rate is POACH_RATE at a 50:50 adult sex ratio.
+    defineConstant("POACH_RATE", 0.040);   // compromise between the population-wide   // PATCH
+    // anthropogenic hazard (0.026/yr; 13 snare and trap deaths over 494 animal-years)
+    // and the founder-only rate (0.104/yr), which reflects post-release exposure.   // PATCH
+    defineConstant("POACH_ODDS", 7.0 / 3.0);   // PATCH
+    defineConstant("POACH_F", 2.0 * POACH_RATE / (1.0 + POACH_ODDS));   // PATCH
+    defineConstant("POACH_M", POACH_ODDS * POACH_F);   // PATCH
+
+
     // Create output directory
-    system("mkdir Run" + I);
+    system("mkdir -p Run" + I);
 
 }
 
 // User-defined functions: (SLiM_9.11)
-// Effective population size based on heterozygosity
-function (float)estimateNe_Heterozygosity(o<Subpopulation>$ subpop)
-{
-    pi = calcHeterozygosity(p1.genomes);
-    return pi / (4 * MU);
-}
+// PATCH: estimateNe_Heterozygosity removed. It returned pi/(4*MU), i.e. the
+// ANCESTRAL Ne implied by standing diversity and the ancestral mutation rate
+// (~1.1e4), not the contemporary Ne of p1; it was invariant across cycles.
 
 // 24. nonWF model architecture -- 651-657
 // The first() event phase of the current tick provides an opportunity for actions immediately before reproduction, and (Pg 788)
@@ -52,23 +61,37 @@ function (float)estimateNe_Heterozygosity(o<Subpopulation>$ subpop)
     p1.individuals.age = ages;
 
     // Load the genomic data from a VCF file
-    p1.genomes.readFromVCF("/home/ubuntu/USS/caitlin/ZDC/LAST_ONE_fingerscrossed/SLiM/Input/" + C + ".TrueFounders.vcf", m1); 
+    p1.genomes.readFromVCF("F&F_Input/" + C + ".TrueFounders.vcf", m1); 
 
     females = p1.individuals[p1.individuals.sex == "F"];
 
-    // Initialize the mated flag and last mating tick for all females
+    // Initialize the conception flag and last-conception tick for all females   // PATCH
     for (f in females) {
-        f.setValue("mated", F);
-        f.setValue("lastMatedTick", -1);
+        f.setValue("conceived", F);   // PATCH
+        f.setValue("lastConceivedTick", -1);   // PATCH
     }
+
+    // PATCH: retain the founders so their ancestry is recoverable from out.trees
+    sim.treeSeqRememberIndividuals(p1.individuals);   // PATCH
+
+    // PATCH: matings.txt and age_distribution.txt are only ever appended to, so a re-run
+    // into an existing Run directory silently doubled them. Truncate both here (no append=T).
+    writeFile("Run" + I + "/matings.txt",   // PATCH
+              "tick sire_tag dam_tag off_tag off_sex sire_pid dam_pid off_pid");   // PATCH
+    writeFile("Run" + I + "/age_distribution.txt", "cycle ages");   // PATCH
+    writeFile("Run" + I + "/removals.txt",                      // PATCH
+              "tick cause tag pedigreeID sex age");             // PATCH   // PATCH
 
     // Open file in write mode to start a fresh CSV (removes old data)
     file = "Run" + I + "/founders.txt";
-    writeFile(file, "Individual Sex Age"); // CSV header
+    writeFile(file, "tick tag pedigreeID Sex Age");   // PATCH: header now names real keys
 
     // Write the original 19 individuals
     for (ind in p1.individuals) {
-        line = paste(ind, ind.sex, ind.age);
+        line = paste(community.tick, ind.tag, ind.pedigreeID, ind.sex, ind.age);   // PATCH: was
+        // paste(ind, ...), which rendered Individual<p1:iN> -- a subpopulation index that is
+        // reassigned as animals die, so it could not be joined to matings.txt or anything else.
+        // tag is assigned 1:19 in VCF order, so it also ties each founder to its genome.
         writeFile(file, line, append=T);
     }
 
@@ -92,7 +115,7 @@ function (float)estimateNe_Heterozygosity(o<Subpopulation>$ subpop)
     sim.tag = sim.tag + 2;
 
     // Load their genomes from the VCF file
-    newMales.genomes.readFromVCF("/home/ubuntu/USS/caitlin/ZDC/LAST_ONE_fingerscrossed/SLiM/Input/" + C + ".SAB-supplement.vcf", m1);
+    newMales.genomes.readFromVCF("F&F_Input/" + C + ".SAB-supplement.vcf", m1);
 
     // Merge new males into the main population (p1)
     p1.takeMigrants(p2.individuals);
@@ -104,7 +127,10 @@ function (float)estimateNe_Heterozygosity(o<Subpopulation>$ subpop)
 
     // Write the two new males
     for (ind in newMales) {
-        line = paste(ind, ind.sex, ind.age);
+        line = paste(community.tick, ind.tag, ind.pedigreeID, ind.sex, ind.age);   // PATCH: was
+        // paste(ind, ...), which rendered Individual<p1:iN> -- a subpopulation index that is
+        // reassigned as animals die, so it could not be joined to matings.txt or anything else.
+        // tag is assigned 1:19 in VCF order, so it also ties each founder to its genome.
         writeFile(file, line, append=T);
     }
 
@@ -115,7 +141,7 @@ function (float)estimateNe_Heterozygosity(o<Subpopulation>$ subpop)
 
 // Supplementation by adding individuals from a VCF file
 
-6 first() { // Change tick based on when supplementation 2 would occur
+25 first() { // Change tick based on when supplementation 2 would occur
 
     catn("Supplementation: @ Tick " + sim.cycle);
     
@@ -131,7 +157,7 @@ function (float)estimateNe_Heterozygosity(o<Subpopulation>$ subpop)
     sim.tag = sim.tag + 2;
 
     // Load their genomes from the VCF file
-    newMales.genomes.readFromVCF("/home/ubuntu/USS/caitlin/ZDC/LAST_ONE_fingerscrossed/SLiM/Input/" + C + ".LMP-supplement.vcf", m1);
+    newMales.genomes.readFromVCF("F&F_Input/" + C + ".LMP-supplement.vcf", m1);
 
     // Merge new males into the main population (p1)
     p1.takeMigrants(p3.individuals);
@@ -143,7 +169,10 @@ function (float)estimateNe_Heterozygosity(o<Subpopulation>$ subpop)
 
     // Write the two new males
     for (ind in newMales) {
-        line = paste(ind, ind.sex, ind.age);
+        line = paste(community.tick, ind.tag, ind.pedigreeID, ind.sex, ind.age);   // PATCH: was
+        // paste(ind, ...), which rendered Individual<p1:iN> -- a subpopulation index that is
+        // reassigned as animals die, so it could not be joined to matings.txt or anything else.
+        // tag is assigned 1:19 in VCF order, so it also ties each founder to its genome.
         writeFile(file, line, append=T);
     }
 
@@ -151,6 +180,7 @@ function (float)estimateNe_Heterozygosity(o<Subpopulation>$ subpop)
     p3.removeSubpopulation();
 
 }
+// ===== PATCH START: reproduction block (replaces the original per-male version) =====
 
 // Define reproduction rules 
 // IMPORTANT FYI: (SLiM_24.1.2)
@@ -159,74 +189,62 @@ function (float)estimateNe_Heterozygosity(o<Subpopulation>$ subpop)
 // SLiM_26.8 the focal sex of a reproduction() callback can be specified
 // addCrossed() adds an offspring resulting from a biparental cross
 
-2: reproduction(p1, "M") { // Iterating over each male
+2: reproduction(p1, "M") {
+    // PATCH: the whole cycle's mating is resolved in ONE invocation, ended by
+    // self.active = 0.  The original body ran once per male and reset the "mated" flag at
+    // the top of each call, so the flag never persisted and a female could conceive with
+    // several males in the same cycle.
+    males = p1.individuals[p1.individuals.sex == "M" & p1.individuals.age >= 4];
+    females = p1.individuals[p1.individuals.sex == "F" & p1.individuals.age >= 3
+                                                       & p1.individuals.age <= 12];
 
-    catn("Reproduction: " + individual.tag + "@ Tick" + community.tick);
+    // skipped next cycle only if she CONCEIVED (was: if she merely mated)
+    if (size(females) > 0)
+        females = females[females.getValue("lastConceivedTick") != community.tick - 1];
 
-    // Identify eligible males and females based on age and sex
-    eligibleFemales = p1.individuals[p1.individuals.sex == "F" & p1.individuals.age >= 3 & p1.individuals.age <= 12];
+    if (size(males) == 0 | size(females) == 0) { self.active = 0; return; }
 
-    // Clear mated status for all individuals each generation
-    for (f in eligibleFemales) {
-        f.setValue("mated", F);  // Reset mated status at the start of each generation
-    }
+    females.setValue("conceived", F);
+    males = sample(males, size(males));   // random order: no paternity bias from index order
 
-    // Log size of females and other variables to check their values and sizes
-    catn("Number of females: " + size(eligibleFemales));  // Size of the females vector
-    catn("LastMatedTick size: " + size(eligibleFemales.getValue("lastMatedTick"))); // Size of the last tick vector
+    catn("Reproduction @ Tick " + community.tick + ": " + size(males) + " males, "
+         + size(females) + " available females");
 
-    // Check if lastMatedTick and mated flags are being accessed correctly
-    for (f in eligibleFemales) {
-        catn("Female: " + f.tag + ", lastMatedTick: " + f.getValue("lastMatedTick") + ", mated: " + f.getValue("mated"));
-    }
+    for (m in males) {
+        mates = sample(females, min(sample(c(1, 2, 3), 1), size(females)));
 
-    // Only consider unmated females NOT mated in the previous tick (NEW ADD)
-    availableFemales = eligibleFemales[eligibleFemales.getValue("lastMatedTick") != community.tick - 1]; 
+        for (f in mates) {
+            // she may be mated by more than one male, but conceives at most once per cycle
+            if (f.getValue("conceived") == F & runif(1) < 0.4) {
+                f.setValue("conceived", T);
+                f.setValue("lastConceivedTick", community.tick);
 
-    // Log breeders
-    catn("Available Females: " + size(availableFemales));
-    //catn(availableFemales);
+                // Packer & Pusey 1995 Am Nat 145:833-841, Fig. 1 (467 litters), mean 2.47.
+                // If this build of Eidos rejects the weights argument, substitute
+                // sample(c(1,2,2,3,3,3,4,4,5,6), 1) as an approximation.
+                litterSize = sample(1:6, 1, F, c(0.180, 0.351, 0.317, 0.129, 0.015, 0.008));
 
-    if (individual.age > 4 ) {
-        // Select up to 3 mates
-        numMates = sample(c(1, 2, 3), 1);  // Randomly choose 1, 2, or 3 mates
-        mates = sample(availableFemales, min(numMates, size(availableFemales))); // Select up to `numMates`
-        catn(mates); 
-
-        for (f in mates) {  // Iterating over selected females
-            f.setValue("mated", T); // Mark the female as mated (NEW ADD)
-            // Only a percentage of mating results in conception (20–40%; from SDZWA Library: https://ielc.libguides.com/sdzg/factsheets/lions/reproduction)
-            // **** waiting on actual data from Willem to get conception rate per pairing, not per interaction
-            if (runif(1) < 0.4) {  // Example: 40% chance of successful conception (generates a random number between 0 and 1 and runs if < 0.4)
-                litterSize = sample(c(1, 2, 2, 2, 2, 3, 3, 3, 4, 4), 1); // 1-4 cubs (2 most common) 0.1, 0.4, 0.3, 0.2 distribution
-
-                // Create the offspring
                 for (i in 1:litterSize) {
-                    offspring = p1.addCrossed(f, individual);  // Cross male and female to create offspring (female must be parent1)
-                    offspring.age = 0;  // Cubs are born at age 0
-                    offspring.tag = sim.tag; // tag offspring
-                    sim.tag = sim.tag + 1; // assign next available tag
-                    offspring.fitnessScaling = 0.95;  // Infants start with higher survival probability
+                    offspring = p1.addCrossed(f, m);
+                    offspring.age = 0;
+                    offspring.tag = sim.tag;
+                    sim.tag = sim.tag + 1;
+                    offspring.fitnessScaling = 0.95;
+                    offspring.setValue("conceived", F);
+                    offspring.setValue("lastConceivedTick", -1);
 
-                    // Set mated and lastMatedTick for new females
-                    if (offspring.sex == "F") {
-                        offspring.setValue("mated", F);
-                        offspring.setValue("lastMatedTick", -1);
-                    }
-
-                    // log the mating
-                    line = paste(community.tick, individual, f, offspring.tag);
-                    writeFile("Run" + I + "/matings.txt", line, append=T);
+                    // log pedigreeIDs and tags, not Individual<p1:iN> object references
+                    writeFile("Run" + I + "/matings.txt",
+                              paste(community.tick, m.tag, f.tag, offspring.tag, offspring.sex,
+                                    m.pedigreeID, f.pedigreeID, offspring.pedigreeID),
+                              append=T);
                 }
             }
-
-            // Update the last mating tick for the female
-            f.setValue("lastMatedTick", community.tick);
         }
-    } else {
-        catn("Skipping male: " + individual.tag);
     }
+    self.active = 0;   // run once per cycle, not once per male
 }
+// ===== PATCH END: reproduction block =====
 
 early() {
     // Store all current individual tags before mortality
@@ -269,24 +287,38 @@ early() {
     survival = 1 - mortality;
     p1.individuals.fitnessScaling = survival;
 
-    // POACHING mortality (4% annually, 70:30 M:F, age > 2)
+    // POACHING mortality (~4.3% annually, 70:30 M:F, adults age > 2)   // PATCH
     // 21% of founders from 2018-2022 from Briers-Louw et al 2025 reintroduction manuscript
     // 79% survived over 5 years ⇒ (1−r)^5 = 0.79 ⇒ 1−r=0.79^(1/5) ≈ 0.957 ⇒ r ≈ 1−0.957 = 0.043
     adultsEligible = p1.individuals[p1.individuals.age > 2];
     malesEligible = adultsEligible[adultsEligible.sex == "M"];
     femalesEligible = adultsEligible[adultsEligible.sex == "F"];
 
-    totalPoach = asInteger(0.04 * adultsEligible.size());
-    numPoachM = asInteger(0.70 * totalPoach);
-    numPoachF = totalPoach - numPoachM;
+// ===== PATCH START: poaching (replaces the fixed-count version) =====
+    // Poaching is now a per-individual Bernoulli hazard rather than a fixed count.
+    // The old code took asInteger(0.04 * nAdults), a step function: exactly 0 below 25
+    // adults, exactly 1 from 25-49, exactly 2 from 50-74, with no year-to-year variation.
+    // asInteger(0.70 * totalPoach) also gave 0 males and 1 female whenever totalPoach was 1
+    // -- i.e. female-only poaching throughout the first decade, inverting the 70:30 bias.
+    // Drawing each adult independently gives 0 in some years and several in others, and
+    // delivers the 70:30 male bias at every population size. The realised overall rate and
+    // male share track the adult sex ratio, so they sit at POACH_RATE and 70:30 when adults
+    // are near 50:50 and drift with it otherwise.
+    nM = size(malesEligible);
+    nF = size(femalesEligible);
+    poachM = (nM > 0) ? malesEligible[runif(nM) < POACH_M] else malesEligible;
+    poachF = (nF > 0) ? femalesEligible[runif(nF) < POACH_F] else femalesEligible;
 
-    malesEligible = p1.individuals[p1.individuals.sex == "M" & p1.individuals.age > 2];
-    femalesEligible = p1.individuals[p1.individuals.sex == "F" & p1.individuals.age > 2];
-
-    poachM = (malesEligible.size() >= numPoachM) ? sample(malesEligible, numPoachM, replace=F) else malesEligible;
-    poachF = (femalesEligible.size() >= numPoachF) ? sample(femalesEligible, numPoachF, replace=F) else femalesEligible;
-
-    sim.killIndividuals(c(poachM, poachF));  
+    if (size(poachM) + size(poachF) > 0) {
+        poached = c(poachM, poachF);
+        // log before killing: killIndividuals() invalidates the objects
+        for (ind in poached)
+            writeFile("Run" + I + "/removals.txt",
+                      community.tick + " poach " + ind.tag + " " + ind.pedigreeID + " " +
+                      ind.sex + " " + ind.age, append=T);
+        sim.killIndividuals(poached);
+    }
+// ===== PATCH END: poaching =====
 
     // OFFTAKE: # Uncomment desired option to run
     // OPTION 1: Remove one male age > 6 each year (after poaching mortality) 
@@ -346,9 +378,10 @@ early() {
     LOG.addCycle();
     LOG.addCustomColumn("N(t-1)", "p1.getValue('previous_N');");
     LOG.addCustomColumn("N(t)", "p1.individualCount;");
-    LOG.addCustomColumn("Ne_heterozygosity", "estimateNe_Heterozygosity(p1);");
     LOG.addCustomColumn("heterozygosity", "calcHeterozygosity(p1.genomes);");
-    LOG.addCustomColumn("inbreeding_load", "calcInbreedingLoad(p1.genomes);");
+    // PATCH: Ne_heterozygosity and inbreeding_load columns removed (always ancestral-
+    // constant and always 0.0). Ne_log.csv is now cycle,N(t-1),N(t),heterozygosity,
+    // which is what the run script's compile header already expects.
     LOG.logRow();
 
     // Track the sex distribution
@@ -358,16 +391,12 @@ early() {
     // Print the sex distribution along with population size and max age
     catn(sim.cycle + ": " + size(p1.individuals) + " individuals, " + size(males) + " males, " + size(females) + " females, Max age: " + max(p1.individuals.age));
 
-    ne=estimateNe_Heterozygosity(p1);
-    catn("Ne = " + ne);  
     het=calcHeterozygosity(p1.genomes);
     catn("heterozygosity = " + het);        
-    ib=calcInbreedingLoad(p1.genomes);
-    catn("inbreeding load = " + ib);
 
 }
 
-2:20 late() {
+2:100 late() {
 
     // calculate and report effective population size (SLiM_9.11)
     LOG.logRow();
@@ -381,12 +410,8 @@ early() {
     catn(sim.cycle + ": " + size(p1.individuals) + " individuals, " + size(males) + " males, " + size(females) + " females, Max age: " + max(p1.individuals.age));
 
     // Print stats to terminal
-    ne=estimateNe_Heterozygosity(p1);
-    catn("Ne = " + ne);  
     het=calcHeterozygosity(p1.genomes);
     catn("heterozygosity = " + het);        
-    ib=calcInbreedingLoad(p1.genomes);
-    catn("inbreeding load = " + ib);
 
     // print our age distribution after mortality
     dist = sim.cycle + ": " + paste(sort(p1.individuals.age));
@@ -399,10 +424,50 @@ early() {
     vcfFileT = "Run" + I + "/" + community.tick + "_SLiM_output.T.m0.vcf";
     fullOutputFile = "Run" + I + "/" + community.tick + "_slimout.txt";
 
-    // Output VCFs (SLiM_18.4)
-    g.outputVCF(vcfFileT, simplifyNucleotides=T);
-    
-    // Output full simulation state
-    sim.outputFull(fullOutputFile);
+    // PATCH: VCF only on multiples of 5; full text dump only at the end (it is not read
+    // by the downstream scripts and doubles as the run-completion marker).
+    if (community.tick % 5 == 0)   // PATCH
+        g.outputVCF(vcfFileT, simplifyNucleotides=T);   // PATCH
 
+    if (community.tick == 100)   // PATCH
+        sim.outputFull(fullOutputFile);   // PATCH
+
+    // PATCH: rolling restart checkpoint every 10 cycles, overwriting the previous one.
+    if (community.tick % 10 == 0) {   // PATCH
+        base = "Run" + I + "/checkpoint";   // PATCH
+        sim.outputFull(base + ".bin", binary=T, pedigreeIDs=T);   // PATCH
+        writeFile(base + "_cycle.txt", asString(community.tick));   // PATCH
+        writeFile(base + "_simtag.txt", asString(sim.tag));   // PATCH
+        inds = p1.individuals;   // PATCH
+        writeFile(base + "_tags.txt", paste(inds.pedigreeID));   // PATCH
+        writeFile(base + "_tags.txt", paste(inds.tag), append=T);   // PATCH
+        conc = integer(0);   // PATCH
+        for (f in p1.individuals[p1.individuals.sex == "F"])   // PATCH
+            if (f.getValue("lastConceivedTick") == community.tick)   // PATCH
+                conc = c(conc, f.tag);   // PATCH
+        writeFile(base + "_concLastTick.txt", paste(conc));   // PATCH
+    }   // PATCH
+
+}
+
+// Save state
+100 late() {   // PATCH
+    sim.treeSeqOutput("Run" + I + "/out.trees");  // PATCH
+}   // PATCH
+
+100 late() {
+    base = "Run" + I + "/checkpoint_t100";
+    sim.outputFull(base + ".bin", binary=T, pedigreeIDs=T);
+    writeFile(base + "_simtag.txt", asString(sim.tag));
+
+    // Save each individual's tag, matched to its pedigree ID
+    inds = p1.individuals;
+    writeFile(base + "_tags.txt", paste(inds.pedigreeID));
+    writeFile(base + "_tags.txt", paste(inds.tag), append=T);
+
+    matedTags = integer(0);
+    for (f in p1.individuals[p1.individuals.sex == "F"])
+        if (f.getValue("lastConceivedTick") == community.tick)   // PATCH
+            matedTags = c(matedTags, f.tag);
+    writeFile(base + "_matedLastTick.txt", paste(matedTags));
 }

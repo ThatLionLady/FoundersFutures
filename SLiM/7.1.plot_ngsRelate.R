@@ -4,13 +4,12 @@
 library(tidyr)
 library(ggplot2)
 
-setwd("ZDC/SLiM/")
+setwd("ZDC/FF-Century-SLiM/")
 
 chr <- "A1"
 
 # Define simulations 
-simulations <- c("Reintro", "duoSupp", "noSupp", "w1Supp")
-#simulations <- c("noSupp", "Reintro")
+simulations <- c("R", "N", "W", "D", "O")
 
 # Initialize list
 rel_results_list <- list()
@@ -26,13 +25,8 @@ rel_results_list <- list()
 ## PER SIMULATION 
 ################################################################################
 
-for (simulation in simulations) {
-  cat(sprintf("  Simulation: %s\n", simulation))
-  
-  sim_name <- toupper(substr(simulation, 1, 1))
-  
-  print(simulation)
-  print(sim_name)
+for (sim_name in simulations) {
+  cat(sprintf("  Simulation: %s\n", sim_name))
   
   ################################################################################
   ## PER RUN (gather matings.txt)
@@ -45,7 +39,7 @@ for (simulation in simulations) {
     ## PER CYCLE
     ################################################################################
     
-    for (cycle in 2:20) { # feature every 1 cycles for 20 cycles
+    for (cycle in seq(0, 100, 5)) { # feature every 1 cycles for 20 cycles
       
       data <- paste0("A1_", sim_name, run, "_", cycle)
       file <- paste0("Relatedness/rel_", data, ".res")
@@ -134,25 +128,10 @@ colnames(rel_combined)
 # Initialize list
 zero_rel_results_list <- list()
 
-for (simulation in simulations) {
-  cat(sprintf("  Simulation: %s\n", simulation))
+for (sim_name in simulations) {
+  cat(sprintf("  Simulation: %s\n", sim_name))
   
-  sim_name <- toupper(substr(simulation, 1, 1))
-  
-  print(simulation)
-  print(sim_name)
-  
-  ################################################################################
-  ## PER RUN (gather matings.txt)
-  ################################################################################
-  
-  cat(sprintf("    Processing Run %d for Chromosome %s, Simulation %s\n", run, chr, sim_name))
-  
-  ################################################################################
-  ## PER CYCLE
-  ################################################################################
-  
-  zero <- read.table(paste0("ZERO/rel_A1_", sim_name, "0_0.res") ,h=T)
+  zero <- read.table(paste0("Relatedness/rel_A1_", sim_name, "0_0.res") ,h=T)
   head(zero)
   
   # set IDs for merging
@@ -333,7 +312,7 @@ sim_names <- toupper(substr(simulations, 1, 1))
 keep_sims <- unique(sim_names)
 keep_sims
 
-sample_cycle_focus <- sample_summary %>% filter(Cycle %in% c("0", "5", "10", "15", "20"))
+sample_cycle_focus <- sample_summary %>% filter(Cycle %in% seq(0, 100, 5))
 colnames(sample_cycle_focus)
 nrow(sample_cycle_focus)
 sample_cycle_focus %>% filter(Run == 0, Cycle == 0) %>% nrow()
@@ -353,7 +332,7 @@ count_results <- list()
 
 for (sim_name in sim_names) {
   for (run in 0) { 
-    for (cycle in c(0,5,10,15,20)) {
+    for (cycle in seq(0, 100, 5)) {
       het_count <- filtered_het %>% filter(Simulation == sim_name, Run == run, Cycle == cycle) %>% nrow()
       froh_count <- filtered_froh %>% filter(Simulation == sim_name, Run == run, Cycle == cycle) %>% nrow()
       rel_count <- sample_cycle_focus %>% filter(Simulation == sim_name, Run == run, Cycle == cycle) %>% nrow()
@@ -587,6 +566,7 @@ rel_combined %>%
 # Plot how the composition of relatedness changes over time
 rel_classes <- rel_combined %>%
   filter(Run == 0) %>%
+  filter(Simulation != "O") %>%
   mutate(
     class = case_when(
       KING > 0.354 ~ "Dup/MZ",
